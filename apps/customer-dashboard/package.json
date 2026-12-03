@@ -5,14 +5,15 @@
   "type": "module",
   "scripts": {
     "build": "python3 scripts/build.py",
-    "check": "python3 scripts/build.py --check && node --check server.mjs && node --check model.mjs && node --check public/app.js && node --check test/preview.mjs && node --check test/inspection-browser.mjs && node --check relationships.mjs && node --check public/relationship-ui.js && node --check public/inspection-workflow.js && node --check test/relationship-browser.mjs && node --check notifications.mjs && node --check public/notification-ui.js && node --check public/sw.js && node --check test/notification-browser.mjs && node --check test/relationship-counts-browser.mjs",
+    "check": "python3 scripts/build.py --check && node --check server.mjs && node --check model.mjs && node --check public/app.js && node --check test/preview.mjs && node --check test/inspection-browser.mjs && node --check relationships.mjs && node --check public/relationship-ui.js && node --check public/inspection-workflow.js && node --check test/relationship-browser.mjs && node --check notifications.mjs && node --check public/notification-ui.js && node --check public/sw.js && node --check test/notification-browser.mjs && node --check test/relationship-counts-browser.mjs && node --check help-meetings.mjs && node --check public/help-ui.js && node --check test/help-meeting-browser.mjs",
     "test:browser": "node test/preview.mjs",
     "start": "node server.mjs",
     "test": "node --test test/*-api.test.mjs",
     "test:inspection-browser": "node test/inspection-browser.mjs",
     "test:relationship-browser": "node test/relationship-browser.mjs",
     "test:notification-browser": "node test/notification-browser.mjs",
-    "test:relationship-counts-browser": "node test/relationship-counts-browser.mjs"
+    "test:relationship-counts-browser": "node test/relationship-counts-browser.mjs",
+    "test:help-meeting-browser": "node test/help-meeting-browser.mjs"
   },
   "engines": {
     "node": ">=24"

@@ -8,6 +8,7 @@ import {roles,severities,sourceTypes,id,now,fail,string,choice,day,instant,zone,
 
 import {createRelationshipService,mayReadRelationship,isRelationship,relationshipDemoSeed} from './relationships.mjs';
 import {createNotificationService} from './notifications.mjs';
+import {createHelpMeetingService,mayReadHelp} from './help-meetings.mjs';
 
 const root=dirname(fileURLToPath(import.meta.url));
 const hash=value=>createHash('sha256').update(value).digest('hex');
@@ -58,7 +59,7 @@ export function createCustomerApp({dataDir=process.env.CUSTOMER_DATA_DIR||resolv
   const raw=identifier=>typeof identifier==='string'?unpack(db.prepare('SELECT * FROM records WHERE id=?').get(identifier)):null;
   const requireRole=(user,...allowed)=>{if(!allowed.some(r=>user.roles.includes(r)))fail('Your role cannot perform this action.',403);};
   const qualified=user=>{requireRole(user,'Inspector');if(!user.qualified)fail('A designated qualified reviewer is required.',403);};
-  const get=(identifier,user,kind)=>{const r=raw(identifier);if(!r||!canSee(user,r)||!mayReadRelationship(user,r)||(kind&&r.kind!==kind)||(r.kind==='draft'&&r.createdBy!==user.id)||(r.kind==='guide'&&r.state!=='Approved'&&!isStaff(user)))fail('Record not found.',404);return r;};
+  const get=(identifier,user,kind)=>{const r=raw(identifier);if(!r||!canSee(user,r)||!mayReadRelationship(user,r)||!mayReadHelp(user,r)||(kind&&r.kind!==kind)||(r.kind==='draft'&&r.createdBy!==user.id)||(r.kind==='guide'&&r.state!=='Approved'&&!isStaff(user)))fail('Record not found.',404);return r;};
   const org=(identifier,user)=>{const o=db.prepare('SELECT * FROM organizations WHERE id=?').get(identifier);if(!o||!canSee(user,{orgId:identifier}))fail('Organization not found.',404);return o;};
   const site=(identifier,user,orgId)=>{const r=get(identifier,user,'site');if(orgId&&r.orgId!==orgId)fail('Property belongs to another organization.',403);return r;};
   // A property membership alone never releases an unreviewed report or another person's draft upload.
@@ -103,7 +104,9 @@ export function createCustomerApp({dataDir=process.env.CUSTOMER_DATA_DIR||resolv
     for(const r of relationshipDemoSeed())if(!raw(r.id))db.prepare('INSERT INTO records VALUES(?,?,?,?,?,1)').run(r.id,r.kind,r.orgId,r.siteId,JSON.stringify(r));
     db.prepare("INSERT INTO metadata VALUES('relationship-demo-seed-v1','complete')").run();
   });
+  const helpMeetings=createHelpMeetingService({db,get,insert,update,site,users,records,ensureVersion});
   function mutate(path,b,user){
+    if(path==='/api/help-chats'||path==='/api/message-reads'||/^\/api\/help-meetings(\/|$)/.test(path))return helpMeetings.mutate(path,b,user);
     if(/^\/api\/(prospects|marketing-campaigns)(\/|$)/.test(path))return relationships.mutate(path,b,user);
     if(path==='/api/reminder-settings'){
       const leadDays=Number(b.leadDays);if(![7,14,30,60,90].includes(leadDays))fail('Choose a supported advance reminder window.');db.prepare('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('reminders:'+user.id,JSON.stringify({leadDays}));audit(user,null,'Updated personal in-app advance reminder window');return {leadDays};
@@ -258,7 +261,7 @@ export function createCustomerApp({dataDir=process.env.CUSTOMER_DATA_DIR||resolv
       const url=new URL(req.url,'http://localhost');
       if(!url.pathname.startsWith('/api/')){
         if(!['GET','HEAD'].includes(req.method)){res.writeHead(405,{'Allow':'GET, HEAD'});res.end();return;}
-        const routes={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/relationship-ui.js':'relationship-ui.js','/inspection-workflow.js':'inspection-workflow.js','/notification-ui.js':'notification-ui.js','/sw.js':'sw.js','/manifest.webmanifest':'manifest.webmanifest','/app-icon.svg':'app-icon.svg','/style.css':'style.css'};
+        const routes={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/relationship-ui.js':'relationship-ui.js','/inspection-workflow.js':'inspection-workflow.js','/notification-ui.js':'notification-ui.js','/help-ui.js':'help-ui.js','/sw.js':'sw.js','/manifest.webmanifest':'manifest.webmanifest','/app-icon.svg':'app-icon.svg','/style.css':'style.css'};
         if(['/prototype','/prototype/'].includes(url.pathname)){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});res.end(req.method==='HEAD'?undefined:readFileSync(resolve(root,'index.html')));return;}
         const path=routes[url.pathname];if(!path)fail('Page not found.',404);
         res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
@@ -288,14 +291,14 @@ export function createCustomerApp({dataDir=process.env.CUSTOMER_DATA_DIR||resolv
       }
       if(url.pathname==='/api/logout'&&req.method==='POST'){db.prepare('DELETE FROM sessions WHERE token_hash=?').run(hash(cookie));res.setHeader('Set-Cookie','cstc_customer_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');return send(200,{ok:true});}
       if(url.pathname==='/api/state'&&req.method==='GET'){
-        let visible=records().filter(r=>canSee(user,r)&&mayReadRelationship(user,r)&&(r.kind!=='draft'||r.createdBy===user.id));
+        let visible=records().filter(r=>canSee(user,r)&&mayReadRelationship(user,r)&&mayReadHelp(user,r)&&(r.kind!=='draft'||r.createdBy===user.id));
         if(!isStaff(user))visible=visible.filter(r=>r.kind!=='guide'||r.state==='Approved');
         const orgs=db.prepare('SELECT * FROM organizations').all().filter(o=>canSee(user,{orgId:o.id}));
         const members=users().filter(u=>user.roles.includes('Administrator')||u.id===user.id||visible.some(r=>r.kind==='site'&&canSee(u,r))).map(({id,name,roles,qualified,disabled,orgIds,siteIds})=>({id,name,roles,qualified,disabled,orgIds:user.roles.includes('Administrator')?orgIds:orgIds.filter(o=>o==='*'||orgs.some(org=>org.id===o)),siteIds:user.roles.includes('Administrator')?siteIds:siteIds.filter(siteId=>visible.some(r=>r.id===siteId&&r.kind==='site'))}));
-        const activity=db.prepare('SELECT * FROM audit ORDER BY at DESC LIMIT 1000').all().filter(a=>canSee(user,{orgId:a.org_id,siteId:a.site_id})&&(!isRelationship(raw(a.record_id))||mayReadRelationship(user,raw(a.record_id)))).slice(0,100);
+        const activity=db.prepare('SELECT * FROM audit ORDER BY at DESC LIMIT 1000').all().filter(a=>canSee(user,{orgId:a.org_id,siteId:a.site_id})&&(!isRelationship(raw(a.record_id))||mayReadRelationship(user,raw(a.record_id)))&&mayReadHelp(user,raw(a.record_id))).slice(0,100);
         const files=db.prepare('SELECT id,org_id,site_id,name,mime,bytes,checksum,purpose,owner,created_at FROM files').all().filter(f=>mayReadFile(f,user));
         const reminderSettings=JSON.parse(db.prepare('SELECT value FROM metadata WHERE key=?').get('reminders:'+user.id)?.value||'{"leadDays":30}');
-        return send(200,{demo,user,reminderSettings,notificationState:notifications.view(user),organizations:orgs,records:visible,users:members,files,activity,summary:summaries(visible),reminders:reminderRecords(visible,now(),reminderSettings.leadDays),serverTime:now(),notifications:demo?'Demo: external delivery is disabled. In-app reminders work while open.':'Email and phone push are available when configured and opted in. Manage Notification preferences. SMS and agency integration are unavailable.'});
+        return send(200,{demo,user,reminderSettings,notificationState:notifications.view(user),messageUnread:helpMeetings.unread(user,visible),organizations:orgs,records:visible,users:members,files,activity,summary:summaries(visible),reminders:reminderRecords(visible,now(),reminderSettings.leadDays),serverTime:now(),notifications:demo?'Demo: external delivery is disabled. In-app reminders work while open.':'Email and phone push are available when configured and opted in. Manage Notification preferences. SMS and agency integration are unavailable.'});
       }
       const fileMatch=url.pathname.match(/^\/api\/files\/([^/]+)$/);
       if(fileMatch&&req.method==='GET'){
