@@ -40,6 +40,7 @@ export function effectiveDue(finding){return finding.extensions?.at(-1)?.dueDate
 export function reminderRecords(records,at=now(),leadDays=30){
   const result=[];
   for(const record of records){
+    if(record.kind==='prospect'&&!record.archived&&!['Won','Lost'].includes(record.state)&&record.followUpDate)result.push({id:record.id,siteId:record.siteId,title:record.title,kind:'Prospect follow-up · internal target',date:record.followUpDate,zone:record.zone,owner:record.owner,verified:true});
     if(record.kind==='finding'&&record.state!=='Closed'&&effectiveDue(record))result.push({id:record.id,siteId:record.siteId,title:record.title,kind:'Correction deadline',date:effectiveDue(record),zone:record.zone,owner:record.assignedTo||'',verified:record.deadlineType!=='Unverified date'});
     if(record.kind==='inspection'&&record.state==='Scheduled'&&record.scheduledAt)result.push({id:record.id,siteId:record.siteId,title:record.title,kind:record.type,date:localDay(record.scheduledAt,record.zone),zone:record.zone,owner:record.owner||'',verified:true});
     if(record.kind==='permit'&&record.expires&&record.state==='Issued')result.push({id:record.id,siteId:record.siteId,title:record.title,kind:'Permit expiry',date:record.expires,zone:record.zone||'America/Los_Angeles',owner:record.owner||'',verified:record.applicabilityReviewed});

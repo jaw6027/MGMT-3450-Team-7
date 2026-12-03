@@ -18,7 +18,7 @@ const identity=async value=>{await page.getByLabel('Simulated identity').selectO
 try{
  await page.goto(origin);await page.getByRole('button',{name:'Open demonstration',exact:true}).click();await page.getByRole('heading',{name:'Know what needs your attention.'}).waitFor();
  assert(await page.getByText('DEMONSTRATION · Simulated identities.',{exact:false}).isVisible());
- const screenDir=resolve(import.meta.dirname,'../docs');mkdirSync(screenDir,{recursive:true});
+ const screenDir=process.env.INSPECTION_SCREENSHOT_DIR||resolve(import.meta.dirname,'../docs');mkdirSync(screenDir,{recursive:true});
  await page.screenshot({path:join(screenDir,'inspection-overview-desktop.png'),fullPage:true});
  await page.setViewportSize({width:390,height:844});await page.screenshot({path:join(screenDir,'inspection-overview-mobile.png'),fullPage:true});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));await page.setViewportSize({width:1440,height:1050});
  // Every customer destination renders without JavaScript errors.

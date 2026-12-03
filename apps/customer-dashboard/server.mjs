@@ -6,6 +6,8 @@ import {dirname,resolve,extname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {roles,severities,sourceTypes,id,now,fail,string,choice,day,instant,zone,localDay,canSee,isStaff,summaries,reminderRecords,demonstrationSeed} from './model.mjs';
 
+import {createRelationshipService,mayReadRelationship,isRelationship,relationshipDemoSeed} from './relationships.mjs';
+
 const root=dirname(fileURLToPath(import.meta.url));
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const arr=(value,label)=>{if(!Array.isArray(value)||value.length>100||value.some(v=>typeof v!=='string'))fail(`${label} must be a list of identifiers.`);return [...new Set(value)];};
@@ -55,7 +57,7 @@ export function createCustomerApp({dataDir=process.env.CUSTOMER_DATA_DIR||resolv
   const raw=identifier=>typeof identifier==='string'?unpack(db.prepare('SELECT * FROM records WHERE id=?').get(identifier)):null;
   const requireRole=(user,...allowed)=>{if(!allowed.some(r=>user.roles.includes(r)))fail('Your role cannot perform this action.',403);};
   const qualified=user=>{requireRole(user,'Inspector');if(!user.qualified)fail('A designated qualified reviewer is required.',403);};
-  const get=(identifier,user,kind)=>{const r=raw(identifier);if(!r||!canSee(user,r)||(kind&&r.kind!==kind)||(r.kind==='draft'&&r.createdBy!==user.id)||(r.kind==='guide'&&r.state!=='Approved'&&!isStaff(user)))fail('Record not found.',404);return r;};
+  const get=(identifier,user,kind)=>{const r=raw(identifier);if(!r||!canSee(user,r)||!mayReadRelationship(user,r)||(kind&&r.kind!==kind)||(r.kind==='draft'&&r.createdBy!==user.id)||(r.kind==='guide'&&r.state!=='Approved'&&!isStaff(user)))fail('Record not found.',404);return r;};
   const org=(identifier,user)=>{const o=db.prepare('SELECT * FROM organizations WHERE id=?').get(identifier);if(!o||!canSee(user,{orgId:identifier}))fail('Organization not found.',404);return o;};
   const site=(identifier,user,orgId)=>{const r=get(identifier,user,'site');if(orgId&&r.orgId!==orgId)fail('Property belongs to another organization.',403);return r;};
   // A property membership alone never releases an unreviewed report or another person's draft upload.
@@ -95,7 +97,13 @@ export function createCustomerApp({dataDir=process.env.CUSTOMER_DATA_DIR||resolv
     db.prepare('INSERT INTO files VALUES(?,?,?,?,?,?,?,?,?,?,?)').run(identifier,s.orgId,s.id,name,b.mime,bytes.length,checksum,storage,purpose,user.id,now());
     audit(user,{id:identifier,orgId:s.orgId,siteId:s.id},'Uploaded '+purpose+' file; signature validated, malware scanning unavailable');return {id:identifier};
   }
+  const relationships=createRelationshipService({get,insert,update,org,site,member,teamMember:identifier=>users().find(u=>u.id===identifier&&!u.disabled),requireRole,ensureVersion});
+  if(demo&&!db.prepare("SELECT value FROM metadata WHERE key='relationship-demo-seed-v1'").get())atomic(()=>{
+    for(const r of relationshipDemoSeed())if(!raw(r.id))db.prepare('INSERT INTO records VALUES(?,?,?,?,?,1)').run(r.id,r.kind,r.orgId,r.siteId,JSON.stringify(r));
+    db.prepare("INSERT INTO metadata VALUES('relationship-demo-seed-v1','complete')").run();
+  });
   function mutate(path,b,user){
+    if(/^\/api\/(prospects|marketing-campaigns)(\/|$)/.test(path))return relationships.mutate(path,b,user);
     if(path==='/api/reminder-settings'){
       const leadDays=Number(b.leadDays);if(![7,14,30,60,90].includes(leadDays))fail('Choose a supported advance reminder window.');db.prepare('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run('reminders:'+user.id,JSON.stringify({leadDays}));audit(user,null,'Updated personal in-app advance reminder window');return {leadDays};
     }
@@ -132,10 +140,11 @@ export function createCustomerApp({dataDir=process.env.CUSTOMER_DATA_DIR||resolv
       }
       let guideId=string(b.guideId,'Preparation guide',{max:80});if(guideId){const guide=get(guideId,user,'guide');if(guide.siteId!==s.id||guide.state!=='Approved')fail('Choose an approved guide for this property.');}
       const owner=member(b.owner,{orgId:s.orgId,siteId:s.id});
-      return insert('inspection',s.orgId,s.id,{title:string(b.title,'Inspection title',{required:true,max:150}),type,state:b.scheduledAt?'Scheduled':'Draft',scheduledAt:instant(b.scheduledAt,'Scheduled time'),zone:zone(b.zone),inspectorOrganization:string(b.inspectorOrganization,'Inspector or organization',{max:300}),inspectorVerified:truth(b.inspectorVerified),scope:string(b.scope,'Inspection scope',{required:true}),source:string(b.source,'Scheduling source',{required:true,max:1000}),owner,guideId,parentId:type==='Re-inspection'?parentId:'',findingIds:type==='Re-inspection'?findingIds:[],prep:[{id:id(),title:'Confirm property access and responsible contact',owner,done:false},{id:id(),title:'Gather the records requested by the inspector',owner,done:false}],reportVersions:[],comments:[]},user);
+      const prospectId=string(b.prospectId,'Related prospect',{max:80});if(prospectId){const p=get(prospectId,user,'prospect');if(p.archived||p.orgId!==s.orgId||(p.siteId&&p.siteId!==s.id))fail('Choose an active prospect in this organization/property scope.');}
+      return insert('inspection',s.orgId,s.id,{title:string(b.title,'Inspection title',{required:true,max:150}),type,prospectId,state:b.scheduledAt?'Scheduled':'Draft',scheduledAt:instant(b.scheduledAt,'Scheduled time'),zone:zone(b.zone),inspectorOrganization:string(b.inspectorOrganization,'Inspector or organization',{max:300}),inspectorVerified:truth(b.inspectorVerified),scope:string(b.scope,'Inspection scope',{required:true}),source:string(b.source,'Scheduling source',{required:true,max:1000}),owner,guideId,parentId:type==='Re-inspection'?parentId:'',findingIds:type==='Re-inspection'?findingIds:[],prep:[{id:id(),title:'Confirm property access and responsible contact',owner,done:false},{id:id(),title:'Gather the records requested by the inspector',owner,done:false}],reportVersions:[],comments:[]},user);
     }
     if(path==='/api/findings'){
-      qualified(user);const inspection=get(b.inspectionId,user,'inspection');const classification=choice(b.classification,sourceTypes,'finding classification'),deadlineType=choice(b.deadlineType,['Internal target','Contractual commitment','Agency deadline','Regulatory obligation','Unverified date'],'deadline type');
+      qualified(user);const inspection=get(b.inspectionId,user,'inspection');if(inspection.closedOutAt)fail('Reopen the inspection before recording another finding.');const classification=choice(b.classification,sourceTypes,'finding classification'),deadlineType=choice(b.deadlineType,['Internal target','Contractual commitment','Agency deadline','Regulatory obligation','Unverified date'],'deadline type');
       if(classification==='Official citation'&&!['Agency deadline','Regulatory obligation'].includes(deadlineType))fail('Record the official agency/regulatory deadline classification for a citation.');
       const official=classification==='Official citation',source=string(b.source,'Source reference',{required:true,max:1500}),citationReference=string(b.citationReference,'Citation reference',{required:official,max:300}),authority=string(b.authority,'Issuing authority',{required:official,max:300});
       const jurisdiction=string(b.jurisdiction,'Jurisdiction',{required:official,max:300});
@@ -168,6 +177,25 @@ export function createCustomerApp({dataDir=process.env.CUSTOMER_DATA_DIR||resolv
     if(collection==='guides'&&action==='approve'){qualified(user);if(!truth(b.reviewConfirmed))fail('Confirm qualified review of the guide and its sources.');r.state='Approved';r.reviewedBy=user.id;r.reviewedAt=now();return update(r,user,b.version,'Approved preparation guide after qualified review');}
     if(collection==='guides'&&!action){requireRole(user,'Administrator','Coordinator','Inspector');r.title=string(b.title,'Title',{required:true,max:150});r.body=string(b.body,'Preparation steps',{required:true,max:15000});r.source=string(b.source,'Source',{required:true,max:1000});r.inspectionType=string(b.inspectionType,'Applicable inspection type',{max:180});r.state='Draft';delete r.reviewedAt;delete r.reviewedBy;return update(r,user,b.version,'Edited preparation guide; approval invalidated');}
     if(collection==='inspections'){
+      if(action==='closeout'){
+        qualified(user);if(r.closedOutAt)fail('This inspection is already closed out.');
+        if(r.state!=='Reviewed'||!r.approvedReportId)fail('Attach and review the final inspection report before close-out.');
+        const findings=records().filter(f=>f.kind==='finding'&&f.inspectionId===r.id);
+        if(findings.some(f=>f.state!=='Closed'))fail('Close every finding, including required re-inspection and acceptance checks, before inspection close-out.');
+        if(!findings.length&&r.outcome!=='Accepted')fail('Resolve the report follow-up outcome before closing an inspection with no recorded findings.');
+        if(!truth(b.reviewConfirmed))fail('Confirm you reviewed the report and all closure evidence.');
+        r.closedOutAt=now();r.closedOutBy=user.id;r.closeoutNote=string(b.note,'Close-out note',{required:true});
+        return update(r,user,b.version,'Closed out inspection after report and finding checks');
+      }
+      if(action==='reopen'){
+        qualified(user);if(!r.closedOutAt)fail('This inspection is not closed out.');
+        const reason=string(b.reason,'Reopening reason',{required:true});r.closeoutHistory ||= [];
+        r.closeoutHistory.push({at:r.closedOutAt,by:r.closedOutBy,note:r.closeoutNote,reopenedAt:now(),reopenedBy:user.id,reason});
+        delete r.closedOutAt;delete r.closedOutBy;delete r.closeoutNote;
+        return update(r,user,b.version,'Reopened inspection close-out: '+reason);
+      }
+      if(r.closedOutAt&&['report','review','schedule','cancel'].includes(action))fail('Reopen this inspection before changing its completed report or schedule.');
+
       if(action==='confirm'){if(r.state!=='Scheduled')fail('Only a scheduled appointment can be confirmed.');r.customerConfirmation={by:user.id,at:now()};return update(r,user,b.version,'Customer confirmed appointment; attendance is not inspection acceptance');}
       if(action==='prep-owner'){requireRole(user,'Administrator','Coordinator','Inspector','Customer Manager');const task=r.prep.find(t=>t.id===b.taskId);if(!task)fail('Preparation task not found.');task.owner=member(b.owner,r);task.dueDate=day(b.dueDate,'Preparation deadline');task.updatedBy=user.id;task.updatedAt=now();return update(r,user,b.version,'Assigned preparation owner and milestone');}
 
@@ -207,7 +235,7 @@ export function createCustomerApp({dataDir=process.env.CUSTOMER_DATA_DIR||resolv
         if(r.requiredReinspection&&!records().some(i=>i.kind==='inspection'&&i.type==='Re-inspection'&&i.parentId===r.inspectionId&&i.findingIds.includes(r.id)&&i.state==='Reviewed'&&i.outcome==='Accepted'))fail('An accepted, reviewed re-inspection linked to this finding is required.');
         if(r.agencyAcceptanceRequired&&!r.externalAcceptance)fail('Document the required external authority acceptance before closure.');r.state='Closed';r.closedAt=now();r.closedBy=user.id;return update(r,user,b.version,'Closed verified finding after required acceptance checks');
       }
-      if(action==='reopen'){qualified(user);if(r.state!=='Closed')fail('Only closed findings can be reopened.');r.reopenReason=string(b.reason,'Reason to reopen',{required:true});r.state='In progress';return update(r,user,b.version,'Reopened finding: '+r.reopenReason);}
+      if(action==='reopen'){qualified(user);if(r.state!=='Closed')fail('Only closed findings can be reopened.');r.reopenReason=string(b.reason,'Reason to reopen',{required:true});const parent=get(r.inspectionId,user,'inspection');if(parent.closedOutAt){parent.closeoutHistory ||= [];parent.closeoutHistory.push({at:parent.closedOutAt,by:parent.closedOutBy,note:parent.closeoutNote,reopenedAt:now(),reopenedBy:user.id,reason:'Linked finding reopened: '+r.reopenReason});delete parent.closedOutAt;delete parent.closedOutBy;delete parent.closeoutNote;update(parent,user,parent.version,'Inspection close-out invalidated by reopened finding');}r.state='In progress';return update(r,user,b.version,'Reopened finding: '+r.reopenReason);}
     }
     if(collection==='permits'&&action==='review'){
       qualified(user);r.source=string(b.source,'Official source reference',{required:true,max:1500});r.authority=string(b.authority,'Issuing authority',{required:true,max:300});if(!truth(b.reviewConfirmed))fail('Confirm qualified review of applicability and the source.');r.applicabilityReviewed=true;r.reviewedAt=now();r.reviewedBy=user.id;r.reason=string(b.reason,'Applicability rationale',{required:true});r.state=choice(b.state,['Not started','In preparation','Submitted','Issued','Denied','Not applicable'],'permit state');r.conditions=string(b.conditions,'Recorded authority conditions');r.expires=day(b.expires,'Permit expiry');
@@ -228,7 +256,7 @@ export function createCustomerApp({dataDir=process.env.CUSTOMER_DATA_DIR||resolv
       const url=new URL(req.url,'http://localhost');
       if(!url.pathname.startsWith('/api/')){
         if(!['GET','HEAD'].includes(req.method)){res.writeHead(405,{'Allow':'GET, HEAD'});res.end();return;}
-        const routes={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/style.css':'style.css'};
+        const routes={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/relationship-ui.js':'relationship-ui.js','/inspection-workflow.js':'inspection-workflow.js','/style.css':'style.css'};
         if(['/prototype','/prototype/'].includes(url.pathname)){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});res.end(req.method==='HEAD'?undefined:readFileSync(resolve(root,'index.html')));return;}
         const path=routes[url.pathname];if(!path)fail('Page not found.',404);
         res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
@@ -254,11 +282,11 @@ export function createCustomerApp({dataDir=process.env.CUSTOMER_DATA_DIR||resolv
       if(!user)fail('Sign in to the customer workspace.',401);
       if(url.pathname==='/api/logout'&&req.method==='POST'){db.prepare('DELETE FROM sessions WHERE token_hash=?').run(hash(cookie));res.setHeader('Set-Cookie','cstc_customer_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');return send(200,{ok:true});}
       if(url.pathname==='/api/state'&&req.method==='GET'){
-        let visible=records().filter(r=>canSee(user,r)&&(r.kind!=='draft'||r.createdBy===user.id));
+        let visible=records().filter(r=>canSee(user,r)&&mayReadRelationship(user,r)&&(r.kind!=='draft'||r.createdBy===user.id));
         if(!isStaff(user))visible=visible.filter(r=>r.kind!=='guide'||r.state==='Approved');
         const orgs=db.prepare('SELECT * FROM organizations').all().filter(o=>canSee(user,{orgId:o.id}));
         const members=users().filter(u=>user.roles.includes('Administrator')||u.id===user.id||visible.some(r=>r.kind==='site'&&canSee(u,r))).map(({id,name,roles,qualified,disabled,orgIds,siteIds})=>({id,name,roles,qualified,disabled,orgIds:user.roles.includes('Administrator')?orgIds:orgIds.filter(o=>o==='*'||orgs.some(org=>org.id===o)),siteIds:user.roles.includes('Administrator')?siteIds:siteIds.filter(siteId=>visible.some(r=>r.id===siteId&&r.kind==='site'))}));
-        const activity=db.prepare('SELECT * FROM audit ORDER BY at DESC LIMIT 1000').all().filter(a=>canSee(user,{orgId:a.org_id,siteId:a.site_id})).slice(0,100);
+        const activity=db.prepare('SELECT * FROM audit ORDER BY at DESC LIMIT 1000').all().filter(a=>canSee(user,{orgId:a.org_id,siteId:a.site_id})&&(!isRelationship(raw(a.record_id))||mayReadRelationship(user,raw(a.record_id)))).slice(0,100);
         const files=db.prepare('SELECT id,org_id,site_id,name,mime,bytes,checksum,purpose,owner,created_at FROM files').all().filter(f=>mayReadFile(f,user));
         const reminderSettings=JSON.parse(db.prepare('SELECT value FROM metadata WHERE key=?').get('reminders:'+user.id)?.value||'{"leadDays":30}');
         return send(200,{demo,user,reminderSettings,organizations:orgs,records:visible,users:members,files,activity,summary:summaries(visible),reminders:reminderRecords(visible,now(),reminderSettings.leadDays),serverTime:now(),notifications:'In-app while open. No email/SMS provider, background delivery or agency integration configured.'});

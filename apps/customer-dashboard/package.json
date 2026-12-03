@@ -5,11 +5,12 @@
   "type": "module",
   "scripts": {
     "build": "python3 scripts/build.py",
-    "check": "python3 scripts/build.py --check && node --check server.mjs && node --check model.mjs && node --check public/app.js && node --check test/preview.mjs && node --check test/inspection-browser.mjs",
+    "check": "python3 scripts/build.py --check && node --check server.mjs && node --check model.mjs && node --check public/app.js && node --check test/preview.mjs && node --check test/inspection-browser.mjs && node --check relationships.mjs && node --check public/relationship-ui.js && node --check public/inspection-workflow.js && node --check test/relationship-browser.mjs",
     "test:browser": "node test/preview.mjs",
     "start": "node server.mjs",
-    "test": "node --test test/inspection-api.test.mjs",
-    "test:inspection-browser": "node test/inspection-browser.mjs"
+    "test": "node --test test/*-api.test.mjs",
+    "test:inspection-browser": "node test/inspection-browser.mjs",
+    "test:relationship-browser": "node test/relationship-browser.mjs"
   },
   "engines": {
     "node": ">=24"
