@@ -1,3 +1,5 @@
+import {installFieldHelp} from '/field-help.js';
+installFieldHelp({app:'customer'});
 import {createHelpUI} from './help-ui.js';
 import {createNotificationUI} from './notification-ui.js';
 import {createRelationshipUI} from './relationship-ui.js';

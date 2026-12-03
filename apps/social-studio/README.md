@@ -111,3 +111,9 @@ For backup, stop the server cleanly, copy the entire private `DATA_DIR` (databas
 Website review date: **2026-11-24**. Sources: [Home](https://www.cstcsafety.com/), [Written Programs](https://www.cstcsafety.com/written-programs), [Online Courses](https://www.cstcsafety.com/online-courses), [Our Staff](https://www.cstcsafety.com/our-staff), [Contact/location](https://www.cstcsafety.com/contact). The source register is editable in Brand profile. Official social profiles, logo and colors were not verified and are not fabricated. No certifications, pricing, customer relationships, testimonials, guarantees or regulatory compliance claims are generated.
 
 The repository was fetched and inspected before implementation. Only root `AGENTS.md` existed; no social-studio sample or other app was present to reuse. This app lives at the requested `apps/social-studio/`. Follow root collaboration instructions: fetch and safely integrate shared changes, test, commit, fetch again before pushing, and never force-push.
+
+## Form explanations and examples
+
+Question-mark buttons beside fields explain what each entry means and give an example, including campaign success metrics, UTM campaign names, audiences, captions, tracking links, uploads and manual publication records. Hover, keyboard-focus or tap for help. Escape or an outside tap dismisses it. Empty text inputs receive contextual example placeholders; existing entries and placeholders are preserved, and examples are never saved as actual results or company facts.
+
+The common component is documented in [shared field help](../../shared/field-help/README.md). `npm run test:field-help` checks hover, touch, keyboard, validation and workflow compatibility across both apps. The content-review and manual-publishing requirements remain unchanged.

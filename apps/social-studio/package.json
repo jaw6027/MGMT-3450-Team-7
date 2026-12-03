@@ -6,8 +6,9 @@
   "scripts": {
     "start": "node server.mjs",
     "test": "node --test test/*.test.mjs",
-    "check": "node --check server.mjs && node --check public/app.js",
-    "test:browser": "node test/browser-smoke.mjs"
+    "check": "node --check server.mjs && node --check public/app.js && node --check ../../shared/field-help/field-help.js && node --check ../../shared/field-help/field-guide.js && node --check ../../shared/field-help/serve.mjs && node --check ../../shared/field-help/test/browser.mjs",
+    "test:browser": "node test/browser-smoke.mjs",
+    "test:field-help": "node ../../shared/field-help/test/browser.mjs"
   },
   "engines": {
     "node": ">=24"

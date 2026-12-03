@@ -1,3 +1,5 @@
+import {installFieldHelp} from '/field-help.js';
+installFieldHelp({app:'social'});
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const P=['Instagram','TikTok','Facebook','LinkedIn'];

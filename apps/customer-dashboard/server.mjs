@@ -1,3 +1,4 @@
+import {serveFieldHelp} from '../../shared/field-help/serve.mjs';
 import http from 'node:http';
 import {DatabaseSync} from 'node:sqlite';
 import {randomBytes,scryptSync,timingSafeEqual,createHash} from 'node:crypto';
@@ -259,6 +260,7 @@ export function createCustomerApp({dataDir=process.env.CUSTOMER_DATA_DIR||resolv
     res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','same-origin');
     try{
       const url=new URL(req.url,'http://localhost');
+      if(serveFieldHelp(req,res,url.pathname))return;
       if(!url.pathname.startsWith('/api/')){
         if(!['GET','HEAD'].includes(req.method)){res.writeHead(405,{'Allow':'GET, HEAD'});res.end();return;}
         const routes={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/relationship-ui.js':'relationship-ui.js','/inspection-workflow.js':'inspection-workflow.js','/notification-ui.js':'notification-ui.js','/help-ui.js':'help-ui.js','/sw.js':'sw.js','/manifest.webmanifest':'manifest.webmanifest','/app-icon.svg':'app-icon.svg','/style.css':'style.css'};

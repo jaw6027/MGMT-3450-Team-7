@@ -1,3 +1,4 @@
+import {serveFieldHelp} from '../../shared/field-help/serve.mjs';
 import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
@@ -77,6 +78,7 @@ export function createApp({dataDir=process.env.DATA_DIR||resolve(root,'data'), d
     const send=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
     try {
       const url=new URL(req.url,'http://localhost');
+      if(serveFieldHelp(req,res,url.pathname))return;
       if(req.method!=='GET' && req.headers.origin && req.headers.origin!==`${secure?'https':'http'}://${req.headers.host}`) fail('Cross-origin request rejected.',403);
       if(req.method!=='GET' && !req.headers['content-type']?.startsWith('application/json')) fail('JSON content type required.',415);
       let body={};
