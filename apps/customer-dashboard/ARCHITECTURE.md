@@ -1,6 +1,6 @@
 # Inspection system architecture
 
-The new entry point is `server.mjs` and `public/`. Node.js 24 supplies HTTP, cryptography and SQLite; no runtime packages or remote scripts are needed. The original customer experience (`prototype.fragment.html` → generated `index.html`) is preserved at `/prototype/`. Social Studio remains independent.
+The new entry point is `server.mjs` and `public/`. Node.js 24 supplies HTTP, cryptography and SQLite; the pinned `web-push` runtime package signs/encrypts optional browser notifications; there are no remote browser scripts. The original customer experience (`prototype.fragment.html` → generated `index.html`) is preserved at `/prototype/`. Social Studio remains independent.
 
 ## Data and request boundary
 
@@ -49,7 +49,7 @@ Use HTTPS and secure cookies in shared operation. JSON-only same-origin mutation
 
 ## Reminders, schedules and metrics
 
-Reminders derive from current inspection schedules, preparation deadlines, finding extensions, issued-permit expiry, credential renewals and open tasks. Cancellation/completion removes the relevant active target. Each person can save a 7/14/30/60/90-day advance window; later reminders remain visible and explicitly labeled. Browser refresh is every minute when no form/dialog is active. **Delivery is in-app while open only**: no emails, SMS, push notifications, background queue or agency submissions are configured.
+Reminders derive from current inspection schedules, preparation deadlines, finding extensions, issued-permit expiry, credential renewals and open tasks. Cancellation/completion removes the relevant active target. Each person can save a 7/14/30/60/90-day advance window; later reminders remain visible and explicitly labeled. Browser refresh is every minute when no form/dialog is active. In-app delivery works while open. `notifications.mjs` adds per-user verified email opt-in, browser push subscriptions and a server-side daily scheduler with a durable delivery ledger. Shared HTTPS mode and provider/VAPID configuration are required; demo external delivery is disabled. SMS and agency submissions remain unavailable. See NOTIFICATIONS.md for scheduling, privacy, failure semantics and setup.
 
 Schedules retain an absolute timestamp and explicit IANA zone. The form rejects nonexistent wall times and asks for first/second occurrence during a repeated daylight-saving hour. Dates without a time are evaluated in each record’s zone. A customer confirmation records acknowledgment, not a passing outcome.
 

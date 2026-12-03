@@ -68,7 +68,7 @@ test('self-review, stale versions, original deadlines, reminders and permission 
  const source=await upload(inspector,'authority');const original=r.originalDueDate;
  const ext=await inspector('findings/finding-a/extension','POST',{version:r.version,dueDate:'2027-01-15',fileId:source,authority:'Test authorized extension',reason:'Test documentary authorization.'});assert.equal(ext.status,200);r=ext.body;assert.equal(r.originalDueDate,original);assert.equal(r.extensions[0].dueDate,'2027-01-15');
  assert.equal((await customer('findings/finding-a/extension','POST',{version:r.version,dueDate:'2099-01-01'})).status,403);
- assert((await customer('state')).body.reminders.some(x=>x.id==='finding-a'&&x.date==='2027-01-15'&&x.delivery.includes('not configured')));
+ assert((await customer('state')).body.reminders.some(x=>x.id==='finding-a'&&x.date==='2027-01-15'&&x.delivery.includes('Notification preferences')));
  const revoked=await admin('users/customer-a','PUT',{disabled:true});assert.equal(revoked.status,200);assert.equal((await customer('state')).status,401);assert.equal((await f.client()('session','POST',{id:'customer-a'})).status,401);
 });
 

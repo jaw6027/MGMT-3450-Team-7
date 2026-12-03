@@ -1,0 +1,40 @@
+# Email and phone push reminders
+
+Open **Notification preferences** in the Customer Dashboard. The demo never sends externally. In shared mode, users can verify their own email, opt in to email, explicitly enable each private device for web push, and set advance notice, time zone, daily delivery hour and quiet hours. Email verification alone does not enable reminders. Turning a channel off stops future attempts; already accepted messages cannot be recalled. SMS/text messaging is not implemented.
+
+## Operator setup
+
+1. Use Node 24+, run `npm ci` in `apps/customer-dashboard`, and start the server with the existing shared-mode authentication configuration. Serve it behind your HTTPS reverse proxy. Set `CUSTOMER_DEMO_MODE=false`, `CUSTOMER_COOKIE_SECURE=true`, and `CUSTOMER_PUBLIC_ORIGIN` to the exact public HTTPS origin (no path). Preserve the original Host header as documented in README.md. Provide `CUSTOMER_ADMIN_PASSWORD` securely for initial account creation.
+2. For email, configure a verified sending domain with [Resend](https://resend.com/docs), including its required DNS records. Supply `CUSTOMER_RESEND_API_KEY` securely in the server environment and set `CUSTOMER_NOTIFICATION_FROM` to the verified plain email address, for example `reminders@your-domain.example`. The server uses the fixed HTTPS endpoint `https://api.resend.com/emails`. It does not accept a custom API URL. Allow `api.resend.com` in restricted outbound networking. Users enter their own addresses, request a six-digit code and verify it before opting in. Codes expire in 15 minutes and permit five guesses; requests are limited to one per minute per account.
+3. For phone push, generate a VAPID key pair on a trusted operator machine with the installed `web-push` library (`node_modules/.bin/web-push generate-vapid-keys`). Keep the private key out of Git, logs, chat and browser code. Supply `CUSTOMER_VAPID_PUBLIC_KEY`, `CUSTOMER_VAPID_PRIVATE_KEY`, and `CUSTOMER_VAPID_SUBJECT` (a real operator `mailto:` address or HTTPS contact URL) in the server environment. The private key must be available to the local signing process; a proxy-only placeholder cannot replace it. Reuse the same pair across restarts; changing it requires browsers to unsubscribe and subscribe again.
+4. Allow the push providers needed by your users: `fcm.googleapis.com` (Chromium), `updates.push.services.mozilla.com` (Firefox), `web.push.apple.com` (Apple), and specific `*.notify.windows.com` hosts if used by Edge. The server deliberately rejects arbitrary subscription hosts, credentials, custom ports, and invalid browser keys. New browser-provider domains require a reviewed code change; do not disable this validation. Keep TLS verification enabled.
+5. In environments requiring an outbound HTTP proxy, use Node 24.5+ with `NODE_USE_ENV_PROXY=1` when starting the server so both fetch and HTTPS clients honor the inherited HTTPS_PROXY/HTTP_PROXY/NO_PROXY settings. Do not unset the proxy or bypass TLS verification.
+6. Restart the app and confirm each required channel says **Available** in Notification preferences. Have a consenting operator verify an address and enable a private test device. Create a harmless assigned test follow-up within the selected window and allowed delivery hours, then confirm receipt separately in the inbox and notification bar. The repository tests use local injected transports; they do not establish live-provider delivery or actual phone compatibility. Provider accounts, DNS, HTTPS and live device validation are deployment prerequisites, not supplied by this repository.
+
+## Scheduling and behavior
+
+The app server starts a one-minute background scheduler when it listens, without needing an open browser. Keep this single application process running under your deployment's process supervisor; stopped/suspended hosts cannot send. There is no separate cron service to install. Do not run multiple app processes against the existing document model. Missed days are not replayed as a burst after downtime.
+
+One generic digest is attempted per recipient email/device per local day at or after the selected hour and outside quiet hours. A selected hour inside quiet hours shifts to the next allowed hour, wrapping to morning when needed (22:00 with quiet hours 20:00–08:00 becomes an 08:00 daily delivery). The next local day has its own digest. Dates use each record's time zone; delivery uses the recipient's time zone. The daily digest is not a precise appointment-time alarm and later changes wait until the following day's digest.
+
+Only active records assigned to the recipient are eligible: open prospect follow-ups, scheduled inspections, preparation milestones, correction deadlines, reviewed credential renewals, issued permit expiry and incomplete tasks. Source verification, organization/property membership, staff-only relationship permissions, assignment, opt-in, current addresses and device ownership are checked before delivery. Archived/won/lost prospects, cancelled inspections, completed tasks and closed findings stop contributing. Unassigned and unverified dates are omitted. Prospect contacts are not reminder recipients. The application never contacts prospects automatically.
+
+Lock-screen text and email bodies contain no customer names, findings, contact data or attachments. They link to the configured app origin; sign-in is required to read current records. Email has an opt-out path via the app's Notification preferences; device subscriptions can be removed individually. Signing out does not cancel opted-in reminders. Never enable reminders on a shared phone/browser; remove the device before changing accounts.
+
+SQLite stores personal preferences, email verification hashes/expiry, push subscriptions (sensitive endpoint/key material) and delivery receipts. Include these tables in the same private database backup and retention controls as other account data. Private VAPID keys and the email API key remain environment settings; they are never returned to the browser or stored in the database. Disabled accounts and revoked scopes stop future dispatch. Browser subscriptions returning 404/410 are removed automatically. The service worker caches no pages or API data; offline editing remains unsupported.
+
+The delivery ledger claims each daily job before calling the provider. Provider acceptance is displayed as **Accepted by provider**, not “delivered” or “read.” Rejections and uncertain network outcomes are recorded without automatic same-day retries. If the server stops mid-send, the job becomes **Unknown — interrupted; not retried** on restart. This favors avoiding duplicate messages over guaranteed delivery. Check the recent delivery history, provider dashboard and application uptime if reminders are missing. A subsequent day may attempt another digest if work remains eligible. Browser push has a one-hour TTL and may be delayed or suppressed by browser/OS settings, battery policies or connectivity. This is not an emergency notification service.
+
+## Phone installation
+
+Android/desktop users need a browser with Push API support and permission. On iPhone/iPad (16.4+), use Safari's **Share → Add to Home Screen**, open the installed app and press **Enable notifications on this device**. The included manifest uses standalone display; no app store download is required. The browser must support web push and OS notifications must be allowed. The permission prompt is shown only after the user presses Enable. Disabling permission in the OS may require removing/re-enabling the browser subscription later.
+
+## Tests
+
+`npm test` includes notification API/worker tests for verified opt-in, ownership/privacy, time zones/quiet hours, prospect lifecycle, access changes, source checks, subscription validation/expiry, deduplication and restart recovery. For settings UI checks:
+
+```bash
+PLAYWRIGHT_MODULE=/absolute/path/to/playwright/index.mjs CHROMIUM_PATH=/usr/bin/chromium npm run test:notification-browser
+```
+
+These tests never send email, SMS or real push. Production-provider and physical-phone checks remain operator tasks once services are configured.

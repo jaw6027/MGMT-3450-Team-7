@@ -48,7 +48,7 @@ export function reminderRecords(records,at=now(),leadDays=30){
     if(record.kind==='task'&&record.state!=='Completed'&&record.dueDate)result.push({id:record.id,siteId:record.siteId,title:record.title,kind:record.required?'Required corrective task':'Preventive recommendation',date:record.dueDate,zone:record.zone||'America/Los_Angeles',owner:record.owner||'',verified:record.reviewed});
   }
   for(const r of records.filter(r=>r.kind==='inspection'&&r.state==='Scheduled'))for(const t of r.prep||[])if(!t.done&&t.dueDate)result.push({id:r.id,siteId:r.siteId,title:t.title,kind:'Preparation milestone',date:t.dueDate,zone:r.zone,owner:t.owner,verified:true});
-  return result.map(r=>({...r,status:!r.verified?'Verify source':r.date<localDay(at,r.zone)?'Overdue':r.date===localDay(at,r.zone)?'Due today':'Upcoming',leadDays,advanceWindow:Math.round((Date.parse(r.date+'T12:00:00Z')-Date.parse(localDay(at,r.zone)+'T12:00:00Z'))/86400000)<=leadDays?'Within advance window':'Later',delivery:'In-app only; email/SMS not configured'})).sort((a,b)=>a.date.localeCompare(b.date));
+  return result.map(r=>({...r,status:!r.verified?'Verify source':r.date<localDay(at,r.zone)?'Overdue':r.date===localDay(at,r.zone)?'Due today':'Upcoming',leadDays,advanceWindow:Math.round((Date.parse(r.date+'T12:00:00Z')-Date.parse(localDay(at,r.zone)+'T12:00:00Z'))/86400000)<=leadDays?'Within advance window':'Later',delivery:'In-app; optional assigned email/push digests use personal Notification preferences'})).sort((a,b)=>a.date.localeCompare(b.date));
 }
 export function summaries(records,at=now()){
   const findings=records.filter(r=>r.kind==='finding'),inspections=records.filter(r=>r.kind==='inspection'),open=findings.filter(f=>f.state!=='Closed');

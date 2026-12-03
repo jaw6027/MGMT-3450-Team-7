@@ -7,13 +7,14 @@ import {fileURLToPath} from 'node:url';
 import {roles,severities,sourceTypes,id,now,fail,string,choice,day,instant,zone,localDay,canSee,isStaff,summaries,reminderRecords,demonstrationSeed} from './model.mjs';
 
 import {createRelationshipService,mayReadRelationship,isRelationship,relationshipDemoSeed} from './relationships.mjs';
+import {createNotificationService} from './notifications.mjs';
 
 const root=dirname(fileURLToPath(import.meta.url));
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const arr=(value,label)=>{if(!Array.isArray(value)||value.length>100||value.some(v=>typeof v!=='string'))fail(`${label} must be a list of identifiers.`);return [...new Set(value)];};
 const truth=value=>value===true;
 
-export function createCustomerApp({dataDir=process.env.CUSTOMER_DATA_DIR||resolve(root,'data'),demo=process.env.CUSTOMER_DEMO_MODE!=='false',secure=process.env.CUSTOMER_COOKIE_SECURE==='true'}={}){
+export function createCustomerApp({dataDir=process.env.CUSTOMER_DATA_DIR||resolve(root,'data'),demo=process.env.CUSTOMER_DEMO_MODE!=='false',secure=process.env.CUSTOMER_COOKIE_SECURE==='true',notificationOptions={}}={}){
   mkdirSync(dataDir,{recursive:true,mode:0o700});chmodSync(dataDir,0o700);mkdirSync(resolve(dataDir,'files'),{recursive:true,mode:0o700});
   const db=new DatabaseSync(resolve(dataDir,'customer.sqlite'));
   db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;
@@ -248,6 +249,7 @@ export function createCustomerApp({dataDir=process.env.CUSTOMER_DATA_DIR||resolv
     if(collection==='messages'&&action==='reply'){r.thread.push({actor:user.id,text:string(b.text,'Reply',{required:true}),at:now()});r.state=isStaff(user)?'Awaiting customer':'New';return update(r,user,b.version,'Added portal message reply; no email/SMS sent');}
     fail('This action is not supported. Original citations and source records are not editable.',400);
   }
+  const notifications=createNotificationService({db,demo,secure,users,records,...notificationOptions});
   const loginAttempts=new Map();
   const server=http.createServer(async(req,res)=>{
     const send=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(value));};
@@ -256,11 +258,11 @@ export function createCustomerApp({dataDir=process.env.CUSTOMER_DATA_DIR||resolv
       const url=new URL(req.url,'http://localhost');
       if(!url.pathname.startsWith('/api/')){
         if(!['GET','HEAD'].includes(req.method)){res.writeHead(405,{'Allow':'GET, HEAD'});res.end();return;}
-        const routes={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/relationship-ui.js':'relationship-ui.js','/inspection-workflow.js':'inspection-workflow.js','/style.css':'style.css'};
+        const routes={'/':'index.html','/index.html':'index.html','/app.js':'app.js','/relationship-ui.js':'relationship-ui.js','/inspection-workflow.js':'inspection-workflow.js','/notification-ui.js':'notification-ui.js','/sw.js':'sw.js','/manifest.webmanifest':'manifest.webmanifest','/app-icon.svg':'app-icon.svg','/style.css':'style.css'};
         if(['/prototype','/prototype/'].includes(url.pathname)){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'});res.end(req.method==='HEAD'?undefined:readFileSync(resolve(root,'index.html')));return;}
         const path=routes[url.pathname];if(!path)fail('Page not found.',404);
         res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
-        res.writeHead(200,{'Content-Type':{'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8'}[extname(path)],'Cache-Control':'no-store'});res.end(req.method==='HEAD'?undefined:readFileSync(resolve(root,'public',path)));return;
+        res.writeHead(200,{'Content-Type':{'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webmanifest':'application/manifest+json','.svg':'image/svg+xml'}[extname(path)],'Cache-Control':'no-store'});res.end(req.method==='HEAD'?undefined:readFileSync(resolve(root,'public',path)));return;
       }
       if(!['GET','POST','PUT'].includes(req.method))fail('Method not allowed.',405);
       let body={};
@@ -280,6 +282,10 @@ export function createCustomerApp({dataDir=process.env.CUSTOMER_DATA_DIR||resolv
         const token=randomBytes(32).toString('hex');db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(hash(token),row.id,Date.now()+8*3600000);res.setHeader('Set-Cookie',`cstc_customer_session=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800${secure?'; Secure':''}`);return send(200,{ok:true});
       }
       if(!user)fail('Sign in to the customer workspace.',401);
+      if(url.pathname==='/api/notifications'&&req.method==='GET')return send(200,notifications.view(user));
+      if(url.pathname.startsWith('/api/notifications/')&&req.method==='POST'){
+        const result=await notifications.mutate(url.pathname,body,user);audit(user,null,'Updated personal notification settings: '+url.pathname.split('/').at(-1));return send(200,result);
+      }
       if(url.pathname==='/api/logout'&&req.method==='POST'){db.prepare('DELETE FROM sessions WHERE token_hash=?').run(hash(cookie));res.setHeader('Set-Cookie','cstc_customer_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');return send(200,{ok:true});}
       if(url.pathname==='/api/state'&&req.method==='GET'){
         let visible=records().filter(r=>canSee(user,r)&&mayReadRelationship(user,r)&&(r.kind!=='draft'||r.createdBy===user.id));
@@ -289,7 +295,7 @@ export function createCustomerApp({dataDir=process.env.CUSTOMER_DATA_DIR||resolv
         const activity=db.prepare('SELECT * FROM audit ORDER BY at DESC LIMIT 1000').all().filter(a=>canSee(user,{orgId:a.org_id,siteId:a.site_id})&&(!isRelationship(raw(a.record_id))||mayReadRelationship(user,raw(a.record_id)))).slice(0,100);
         const files=db.prepare('SELECT id,org_id,site_id,name,mime,bytes,checksum,purpose,owner,created_at FROM files').all().filter(f=>mayReadFile(f,user));
         const reminderSettings=JSON.parse(db.prepare('SELECT value FROM metadata WHERE key=?').get('reminders:'+user.id)?.value||'{"leadDays":30}');
-        return send(200,{demo,user,reminderSettings,organizations:orgs,records:visible,users:members,files,activity,summary:summaries(visible),reminders:reminderRecords(visible,now(),reminderSettings.leadDays),serverTime:now(),notifications:'In-app while open. No email/SMS provider, background delivery or agency integration configured.'});
+        return send(200,{demo,user,reminderSettings,notificationState:notifications.view(user),organizations:orgs,records:visible,users:members,files,activity,summary:summaries(visible),reminders:reminderRecords(visible,now(),reminderSettings.leadDays),serverTime:now(),notifications:demo?'Demo: external delivery is disabled. In-app reminders work while open.':'Email and phone push are available when configured and opted in. Manage Notification preferences. SMS and agency integration are unavailable.'});
       }
       const fileMatch=url.pathname.match(/^\/api\/files\/([^/]+)$/);
       if(fileMatch&&req.method==='GET'){
@@ -300,7 +306,9 @@ export function createCustomerApp({dataDir=process.env.CUSTOMER_DATA_DIR||resolv
       return send(200,atomic(()=>mutate(url.pathname,body,user)));
     }catch(e){if(!res.headersSent)send(e.status||500,{error:e.status?e.message:'Unexpected server error.'});else res.end();}
   });
-  return {server,db};
+  server.on('listening',()=>{if(notificationOptions.autoStart!==false)notifications.start();});
+  server.on('close',()=>notifications.stop());
+  return {server,db,notifications};
 }
 
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){

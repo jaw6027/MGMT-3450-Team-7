@@ -4,7 +4,7 @@ A persistent manual inspection, compliance and prospect relationship workspace r
 
 ## Start locally
 
-Requires **Node.js 24+** (built-in SQLite). No package installation is needed.
+Requires **Node.js 24+** (built-in SQLite). Install the pinned web-push dependency with `npm ci` in this directory before starting.
 
 ```bash
 cd apps/customer-dashboard
@@ -65,7 +65,7 @@ Before real customer use, configure TLS, private access, file scanning, host mon
 
 ## What remains external or prototype-only
 
-Email/SMS/push and background reminder delivery are **not configured**. Reminders recalculate in-app; the page refreshes once a minute when no form is active. No messages are emailed. There is no agency filing, automatic permit validation, external rules library or automatic legal compliance assessment. Offline saves/synchronization are not implemented; save a server draft while connected. Malware scanning and managed cloud object storage are not configured.
+Opt-in email and phone push reminder delivery is implemented with a persistent daily delivery ledger and a background scheduler. **Live delivery requires shared HTTPS mode, an email provider and/or VAPID keys.** Demo mode never sends externally. See [notification setup and behavior](NOTIFICATIONS.md). SMS/text delivery is not implemented. In-app reminders still recalculate while the page is open. There is no agency filing, automatic permit validation, external rules library or automatic legal compliance assessment. Offline saves/synchronization are not implemented; save a server draft while connected. Malware scanning and managed cloud object storage are not configured.
 
 Original invoices, anonymous prospect intake, service-request metrics, customer feedback and other general business modules remain a labeled **browser-memory prototype** at `/prototype/`. Those changes do not persist to the shared inspection database. The new inspection Message Center stores authenticated property conversations, not unsolicited prospect intake. See [architecture and remaining work](ARCHITECTURE.md) for precise boundaries and the [design brief](INSPECTION-COMPLIANCE-PROMPT.md) for the broader target.
 
@@ -100,13 +100,13 @@ To reset demonstration data, stop the app and move its demo data directory aside
 The internal staff workspace includes **Prospects & relationships** and **Marketing campaigns**, backed by the shared database. See the [relationship and workflow screen guide](docs/RELATIONSHIP-SCREENS.md) for demonstration screenshots.
 
 - Persistent prospects include commercial, municipal, business-partner and other segments; multiple named contacts with business email/phone and role; staff owner; sales stage; dated next step; source; campaign links; stage/contact-activity history; and reversible archiving. Active prospects require a next action and follow-up date; Lost requires outcome notes.
-- Sales stages are **New → Contacted → Qualified → Proposal sent → Won / Lost**. They are manually recorded, editable stages rather than claims of verified revenue. Follow-ups appear in staff in-app reminders. Contacts, campaigns and their audit entries stay hidden from customer accounts; organization and property restrictions apply on the server.
+- Sales stages are **New → Contacted → Qualified → Proposal sent → Won / Lost**. They are manually recorded, editable stages rather than claims of verified revenue. Follow-ups appear in staff in-app reminders and can contribute to opted-in email/push digests for their assigned staff owner. Contacts, campaigns and their audit entries stay hidden from customer accounts; organization and property restrictions apply on the server.
 - Campaign references have a name, objective, target audience, channels, owner, dates, optional external link/ID and related prospects. These are real persisted manual records in this dashboard. They are **not synchronized with Social Studio or advertising platforms**. A link supplies attribution context, not proof of a conversion. No campaign is published or launched.
 - A prospect’s **Create inspection** action carries its relationship ID into a permitted property’s inspection. The prospect then links back to that inspection. It never changes the sales stage automatically.
 - **Inspection workflow** adds a next-action checklist: create inspection → log violation/finding → customer uploads proof → qualified independent review → close finding → review final report → close out inspection. Existing requirements for official citations, re-inspections and documentary acceptance remain enforced.
 - Final inspection close-out requires a reviewed report and every finding closed. The server blocks premature close-out and unauthorized closure. Reopening a closed finding invalidates its parent inspection close-out and preserves history. Do not interpret an internal close-out as agency approval or a legal compliance guarantee.
 - Demo-only buttons **Inspector view** and **Customer view** sit at the top of every authenticated screen. They switch to Sam and Jordan in one click, preserve the current accessible inspection/finding, and fall back to Overview when the new identity lacks access. These are explicitly simulated identities; shared authenticated mode has no role-switching buttons.
-- A small on-screen note says: **“Demo note: Email/text notifications and agency syncs are simulated. No messages are sent and no agency records are updated.”** The working in-app records and reminders are separate from these unconfigured external services.
+- A small on-screen note says: **“Demo note: Email/text notifications and agency syncs are simulated. No messages are sent and no agency records are updated.”** The working in-app records and reminders are separate from external services, which are disabled in demo mode. Shared-mode users can configure opt-in email and push reminders under Notification preferences; see NOTIFICATIONS.md.
 
 Try: choose Inspector view → add a campaign reference → add a prospect with contacts and next step → create its inspection → log an internal finding → Customer view → upload correction proof → Inspector view → review evidence and close the finding → attach/review final report → confirm inspection close-out. Official citations still need actual documentary authority acceptance and any required re-inspection.
 
