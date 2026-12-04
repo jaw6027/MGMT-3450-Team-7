@@ -117,3 +117,11 @@ The repository was fetched and inspected before implementation. Only root `AGENT
 Question-mark buttons beside fields explain what each entry means and give an example, including campaign success metrics, UTM campaign names, audiences, captions, tracking links, uploads and manual publication records. Hover, keyboard-focus or tap for help. Escape or an outside tap dismisses it. Empty text inputs receive contextual example placeholders; existing entries and placeholders are preserved, and examples are never saved as actual results or company facts.
 
 The common component is documented in [shared field help](../../shared/field-help/README.md). `npm run test:field-help` checks hover, touch, keyboard, validation and workflow compatibility across both apps. The content-review and manual-publishing requirements remain unchanged.
+
+## Link a post to the customer inquiry form
+
+A Customer Dashboard administrator configures **Intake routing & targets**, then copies the full **Open prospect inquiry form** URL, including its `form` parameter. A Social Studio administrator saves it in Settings → **Customer inquiry form URL**. In a draft, choose **Add prospect inquiry link**, inspect the platform/campaign/post tags, then explicitly insert the link into the editable caption. Saving a changed approved caption requires review again. This never publishes a post.
+
+Facebook/LinkedIn can use supported direct links. For Instagram/TikTok, configure a supported placement such as a verified bio link; a caption URL alone does not make a clickable destination. Tagged values are editable, unverified attribution context, not platform-confirmed clicks or conversions. The customer app retains the tags and a labeled campaign reference; it does not synchronize either app’s campaign plans. Keep personal information out of tags.
+
+For real prospects both apps need configured HTTPS hosting; localhost addresses only work on the computer running the servers. Nothing is publicly deployed by this change. See [Customer Dashboard intake setup](../customer-dashboard/INTAKE.md) for acknowledgments, assignment, human urgency review and demo limits.

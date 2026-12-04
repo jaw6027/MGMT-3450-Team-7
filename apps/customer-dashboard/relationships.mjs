@@ -1,3 +1,4 @@
+import {contactOutcomes} from './prospect-tools.mjs';
 import {isStaff,string,choice,day,zone,instant,now,localDay,fail} from './model.mjs';
 
 export const salesStages=['New','Contacted','Qualified','Proposal sent','Won','Lost'];
@@ -59,6 +60,7 @@ export function createRelationshipService({get,insert,update,org,site,member,tea
       industry:string(b.industry,'Industry',{max:180}),geographicArea:string(b.geographicArea,'Service area',{max:180}),
       offeringInterest:string(b.offeringInterest,'Requested offering',{max:1000}),
       contacts:contacts(b.contacts),state,owner:owner(b.owner,r),nextStep,followUpDate,zone:zone(b.zone),
+      referralSource:string(b.referralSource,'Referred by / referral source',{max:300}),doNotContact:b.doNotContact===undefined?!!r.doNotContact:b.doNotContact===true,
       source:choice(b.source,['Social campaign','Website inquiry','Referral','Event','Direct outreach','Other'],'prospect source'),
       campaignIds:campaigns(b.campaignIds||[],r,user),notes:string(b.notes,'Relationship notes',{max:8000}),
       outcomeReason:string(b.outcomeReason,'Outcome notes',{required:state==='Lost',max:2000})
@@ -82,7 +84,7 @@ export function createRelationshipService({get,insert,update,org,site,member,tea
       return insert(prospect?'prospect':'marketing-campaign',s.orgId,s.siteId,{...data,archived:false,
         activities:[],stageHistory:[{from:null,to:data.state,by:user.id,at:now()}]},user);
     }
-    const match=path.match(/^\/api\/(prospects|marketing-campaigns)\/([^/]+)(?:\/(activity|archive))?$/);
+    const match=path.match(/^\/api\/(prospects|marketing-campaigns)\/([^/]+)(?:\/(activity|archive|priority))?$/);
     if(!match)fail('Relationship endpoint not found.',404);
     const [,collection,identifier,action]=match,r=get(identifier,user,collection==='prospects'?'prospect':'marketing-campaign');
     ensureVersion(r,b);
@@ -91,14 +93,36 @@ export function createRelationshipService({get,insert,update,org,site,member,tea
       r.archived=b.archived;
       return update(r,user,b.version,b.archived?'Archived relationship; contacts and history retained':'Restored archived relationship');
     }
+    if(action==='priority'){
+      if(collection!=='prospects')fail('Choose a prospect.',400);
+      const priority=choice(b.priority,['Critical','High','Normal'],'staff priority');
+      const hours=Number(b.responseHours);if(![1,4,12,24,48].includes(hours))fail('Choose a response window.');
+      const note=string(b.note,'Urgency review notes',{required:true,max:4000});
+      r.urgencyReviews ||= [];r.urgencyReviews.push({priority,hours,note,by:user.id,at:now()});
+      r.priority=priority;r.priorityReviewedBy=user.id;r.priorityReviewedAt=now();r.responseDueAt=new Date(Date.parse(r.receivedAt||r.createdAt)+hours*3600000).toISOString();
+      return update(r,user,b.version,'Staff reviewed inquiry priority and response target; no AI used');
+    }
     if(action==='activity'){
       const happenedAt=instant(b.happenedAt,'Contact activity time',true);
       if(Date.parse(happenedAt)>Date.now()+300000)fail('Contact activity cannot be recorded in the future.');
-      r.activities.push({type:choice(b.type,['Call','Email','Meeting','Text','Note'],'activity type'),note:string(b.note,'Activity notes',{required:true,max:4000}),
-        happenedAt,recordedAt:now(),by:user.id,source:'Manually logged; no email or text sent'});
-      return update(r,user,b.version,'Logged relationship activity manually; no outbound message sent');
+      const type=choice(b.type,['Call','Email','Meeting','Text','Note'],'activity type'),note=string(b.note,'Activity notes',{required:true,max:4000});
+      const outcome=choice(b.outcome||'Not recorded',contactOutcomes,'contact outcome');
+      const followUpAction=choice(b.followUpAction||'Keep current next step',['Keep current next step','Set next step / reschedule','Complete follow-up','Close prospect as Lost'],'follow-up action');
+      r.activities.push({type,note,outcome,happenedAt,recordedAt:now(),by:user.id,source:'Manually logged; no email or text sent'});
+      if(type!=='Note'){r.firstContactAttemptAt ||= happenedAt;r.lastContactAt=happenedAt;r.lastContactOutcome=outcome;}
+      if(outcome==='Reached contact'||outcome==='Follow-up requested'){r.firstHumanResponseAt ||= happenedAt;r.successfulContactAt ||= happenedAt;if(r.state==='New'){r.stageHistory.push({from:r.state,to:'Contacted',by:user.id,at:now()});r.state='Contacted';}}
+      if(type==='Email'&&outcome==='Email sent — awaiting reply')r.firstHumanResponseAt ||= happenedAt;
+      if(followUpAction!=='Keep current next step'){
+        r.followUpHistory ||= [];r.followUpHistory.push({date:r.followUpDate,nextStep:r.nextStep,state:r.followUpState||'Open',reason:note,by:user.id,at:now()});
+        if(followUpAction==='Set next step / reschedule'){r.nextStep=string(b.nextStep,'Next step',{required:true,max:2000});r.followUpDate=day(b.followUpDate,'Next-step date',true);r.followUpState='Open';}
+        if(followUpAction==='Complete follow-up'){r.followUpState='Completed';r.followUpCompletedAt=now();r.followUpCompletedBy=user.id;}
+        if(followUpAction==='Close prospect as Lost'){r.stageHistory.push({from:r.state,to:'Lost',by:user.id,at:now()});r.state='Lost';r.outcomeReason=note;r.followUpState='Completed';}
+      }
+      if(outcome==='Do not contact'){r.doNotContact=true;r.followUpState='On hold';}
+      return update(r,user,b.version,'Logged contact outcome and follow-up action; no outbound communication sent');
     }
     if(r.archived)fail('Restore this relationship before editing it.');
+    if(collection==='prospects'&&b.followUpDate!==r.followUpDate){r.followUpHistory ||= [];r.followUpHistory.push({date:r.followUpDate,nextStep:r.nextStep,state:r.followUpState||'Open',reason:string(b.followUpReason,'Reason for changing the follow-up date',{required:true,max:2000}),by:user.id,at:now()});r.followUpState='Open';}
     const data=collection==='prospects'?prospectData(b,r,user):campaignData(b,r,user);
     if(r.state!==data.state)r.stageHistory.push({from:r.state,to:data.state,by:user.id,at:now()});
     return update(Object.assign(r,data),user,b.version,'Updated '+(collection==='prospects'?'prospect contacts, pipeline and next step':'campaign plan and manual reference'));

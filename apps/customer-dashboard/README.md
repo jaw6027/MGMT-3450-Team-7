@@ -67,7 +67,7 @@ Before real customer use, configure TLS, private access, file scanning, host mon
 
 Opt-in email and phone push reminder delivery is implemented with a persistent daily delivery ledger and a background scheduler. **Live delivery requires shared HTTPS mode, an email provider and/or VAPID keys.** Demo mode never sends externally. See [notification setup and behavior](NOTIFICATIONS.md). SMS/text delivery is not implemented. In-app reminders still recalculate while the page is open. There is no agency filing, automatic permit validation, external rules library or automatic legal compliance assessment. Offline saves/synchronization are not implemented; save a server draft while connected. Malware scanning and managed cloud object storage are not configured.
 
-Original invoices, anonymous prospect intake, service-request metrics, customer feedback and other general business modules remain a labeled **browser-memory prototype** at `/prototype/`. Those changes do not persist to the shared inspection database. The new inspection Message Center stores authenticated property conversations, not unsolicited prospect intake. See [architecture and remaining work](ARCHITECTURE.md) for precise boundaries and the [design brief](INSPECTION-COMPLIANCE-PROMPT.md) for the broader target.
+Original invoices, service-request metrics, customer feedback and other general business modules remain a labeled **browser-memory prototype** at `/prototype/`. Those changes do not persist to the shared inspection database. The inspection Message Center stores authenticated property conversations. Public prospect intake is now a separate persistent workflow at `/inquire`, configured by an administrator. See [architecture and remaining work](ARCHITECTURE.md) for precise boundaries and the [design brief](INSPECTION-COMPLIANCE-PROMPT.md) for the broader target.
 
 ## Tests
 
@@ -133,3 +133,11 @@ Test with `npm test` and, with the documented Playwright environment variables, 
 Question-mark buttons beside fields explain what to enter and show an example. Hover, focus or tap a question mark; Escape or an outside tap closes the help. Empty text fields show example placeholders without changing their values. Inspection, correction evidence, prospect/customer intake, notifications, help-chat and meeting forms use the same help system, including dynamically added contacts. Original standalone prototype forms include a self-contained copy.
 
 See [shared field-help implementation and validation](../../shared/field-help/README.md). Tooltips do not change validation, permissions, review requirements, entered data or notification settings. `npm run test:field-help` validates both apps’ help behavior.
+
+## Campaign inquiries and coordinator follow-up
+
+The shared database now stores public prospect inquiries, referral sources, tagged campaign references, coordinator assignment, staff urgency decisions and contact outcomes. See [intake setup and limits](INTAKE.md) before enabling a public form. In demo mode, email/text acknowledgments are **simulated**; agency sync remains simulated/unavailable. No AI assigns priority.
+
+From **Prospects & relationships**, open a prospect or use **Open case** on a related deadline. Record contact attempts, complete an internal follow-up, or move its date with an explanation; previous dates and notes remain in history. These actions never extend an official inspection/citation deadline. Use **Download follow-up CSV** for scoped business contacts, optionally unsuccessful attempts and explicitly included closed prospects. Do-not-contact records are excluded.
+
+Run `npm run test:intake-browser` for the cross-app campaign link → mobile inquiry → simulated acknowledgment → coordinator review → contact outcome → CSV download workflow. API tests include restart persistence, permissions, duplicate receipts, overdue escalation and an injected fake email provider. No test sends a real message.

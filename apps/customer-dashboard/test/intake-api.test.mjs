@@ -1,0 +1,53 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createCustomerApp} from '../server.mjs';
+async function fixture(t,options={}){const dataDir=mkdtempSync(join(tmpdir(),'cstc-intake-'));let app=createCustomerApp({dataDir,demo:true,...options}),origin;const listen=async()=>{await new Promise(r=>app.server.listen(0,'127.0.0.1',r));origin='http://127.0.0.1:'+app.server.address().port;};await listen();t.after(async()=>{await new Promise(r=>app.server.close(r));app.db.close();rmSync(dataDir,{recursive:true,force:true});});const client=()=>{let cookie='';return async(path,body)=>{const r=await fetch(origin+'/api/'+path,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',Cookie:cookie},body:body===undefined?undefined:JSON.stringify(body)});if(r.headers.get('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];return {status:r.status,body:r.headers.get('content-type')?.includes('json')?await r.json():await r.text()};};};const as=async (id,password)=>{const c=client();assert.equal((await c('session',{id,password})).status,200);return c;};const restart=async()=>{await new Promise(r=>app.server.close(r));app.db.close();app=createCustomerApp({dataDir,demo:true,...options});await listen();};return {as,client,restart,tick:()=>app.intake.tick()};}
+const inquiry=form=>({form,submissionKey:crypto.randomUUID(),company:'Fictional referral prospect',contactName:'Test Contact',email:'buyer@example.invalid',phone:'+1 555 010 1234',segment:'Commercial',message:'Test inquiry about preparing records for a future inspection.',reportedUrgency:'Urgent',urgencyReason:'Customer has an upcoming project, subject to staff review.',relevantDeadline:'2027-03-01',referralSource:'Example business referral',contactConsent:true,smsConsent:true,emailAck:true,utm_source:'linkedin',utm_medium:'organic_social',utm_campaign:'inspection-readiness',utm_content:'test-post-01',website:''});
+
+test('public inquiry stores referral tags, assigns coordinator, simulates acknowledgments and deduplicates across restart',async t=>{const f=await fixture(t),staff=await f.as('coordinator'),anon=f.client(),settings=(await staff('state')).body.intake.settings,payload=inquiry(settings.token);
+ assert.equal((await anon('intake?form='+settings.token)).status,200);assert.equal((await anon('intake?form=wrong')).status,404);
+ const response=await anon('intake',payload);assert.equal(response.status,200,JSON.stringify(response.body));assert.deepEqual(response.body.acknowledgments,{Email:'Simulated',SMS:'Simulated'});assert(!JSON.stringify(response.body).includes(payload.email));
+ let state=(await staff('state')).body,p=state.records.find(p=>p.reference===response.body.reference);assert.equal(p.owner,'coordinator');assert.equal(p.reportedUrgency,'Urgent');assert.equal(p.priority,'Awaiting review');assert.equal(p.referralSource,payload.referralSource);assert.equal(p.attribution.platform,'linkedin');assert.equal(p.attribution.post,'test-post-01');assert.equal(p.firstHumanResponseAt,undefined);assert.equal(Date.parse(p.responseDueAt)-Date.parse(p.receivedAt),12*3600000);
+ assert.equal((await anon('intake',payload)).body.reference,response.body.reference);await f.restart();assert.equal((await anon('intake',payload)).body.reference,response.body.reference);state=(await staff('state')).body;assert.equal(state.records.filter(p=>p.reference===response.body.reference).length,1);assert.equal(state.intake.acknowledgments.filter(j=>j.prospect_id===p.id).length,2);
+ const customer=await f.as('customer-a');assert.equal((await customer('records/'+p.id)).status,404);assert.equal((await anon('records/'+p.id)).status,401);assert.equal((await customer('prospects/export')).status,403);
+ assert.equal((await anon('intake',{...payload,message:'Different payload under the same request key.'})).status,409);
+});
+
+test('staff review, unsuccessful attempts, follow-up completion and closed call-list export remain distinct',async t=>{const f=await fixture(t),staff=await f.as('coordinator'),settings=(await staff('state')).body.intake.settings,result=await f.client()('intake',inquiry(settings.token));let p=(await staff('state')).body.records.find(p=>p.reference===result.body.reference);
+ p=(await staff('prospects/'+p.id+'/priority',{version:p.version,priority:'High',responseHours:12,note:'Reviewed actual customer needs; internal target only.'})).body;assert.equal(p.priorityReviewedBy,'coordinator');assert.equal(Date.parse(p.responseDueAt)-Date.parse(p.receivedAt),12*3600000);
+ p=(await staff('prospects/'+p.id+'/activity',{version:p.version,type:'Call',outcome:'No answer',note:'No answer on the business line; try again next week.',happenedAt:new Date().toISOString(),followUpAction:'Set next step / reschedule',nextStep:'Call the business contact again.',followUpDate:'2027-03-02'})).body;
+ assert.equal(p.state,'New');assert.equal(p.firstHumanResponseAt,undefined);assert.equal(Date.parse(p.responseDueAt)-Date.parse(p.receivedAt),12*3600000);assert.equal(p.lastContactOutcome,'No answer');assert.equal(p.followUpHistory.length,1);
+ const exported=await staff('prospects/export?contactResult=unsuccessful&phoneOnly=true');assert.equal(exported.status,200);assert(exported.body.includes(p.title));assert(exported.body.includes('linkedin'));assert(exported.body.includes('Example business referral'));assert(exported.body.includes("'+1 555"));
+ p=(await staff('prospects/'+p.id+'/activity',{version:p.version,type:'Note',outcome:'Not recorded',note:'Prospect postponed this opportunity after repeated attempts.',happenedAt:new Date().toISOString(),followUpAction:'Close prospect as Lost'})).body;assert.equal(p.state,'Lost');assert.equal(p.followUpState,'Completed');assert(!(await staff('prospects/export')).body.includes(p.title));assert((await staff('prospects/export?includeClosed=true&contactResult=closed')).body.includes(p.title));
+ p=(await staff('prospects/'+p.id+'/activity',{version:p.version,type:'Call',outcome:'Do not contact',note:'Contact requested no more follow-up calls.',happenedAt:new Date().toISOString()})).body;assert(p.doNotContact);assert(!(await staff('prospects/export?includeClosed=true')).body.includes(p.title));
+});
+
+test('routing fallback, public input validation, customer priority restrictions and CSV formula escaping',async t=>{const f=await fixture(t),admin=await f.as('admin'),settings=(await admin('state')).body.intake.settings,anon=f.client();
+ assert.equal((await admin('users/coordinator',{disabled:true})).status,200);const payload={...inquiry(settings.token),company:'=HYPERLINK("bad")'};const response=await anon('intake',payload);assert.equal(response.status,200);let p=(await admin('state')).body.records.find(p=>p.reference===response.body.reference);assert.equal(p.owner,'admin');const csv=(await admin('prospects/export')).body;assert(csv.includes("'=HYPERLINK"));
+ const customer=await f.as('customer-a');assert.equal((await customer('prospects/'+p.id+'/priority',{version:p.version,priority:'Critical',responseHours:1,note:'Cannot self-assign staff priority.'})).status,403);
+ for(const patch of [{email:'bad',phone:''},{contactConsent:false},{smsConsent:true,phone:''},{reportedUrgency:'Critical'},{website:'spam.example'},{utm_campaign:'email@example.invalid'}])assert.equal((await anon('intake',{...inquiry(settings.token),...patch})).status,400,JSON.stringify(patch));
+ assert.equal((await customer('intake-settings',{...settings,enabled:false})).status,403);assert.equal((await admin('intake-settings',{...settings,enabled:false})).status,200);assert.equal((await anon('intake',inquiry(settings.token))).status,404);
+});
+
+
+test('overdue review and human-response targets escalate once to an eligible backup',async t=>{
+ let time=Date.now();const f=await fixture(t,{intakeOptions:{clock:()=>new Date(time).toISOString(),autoStart:false}}),staff=await f.as('coordinator'),settings=(await staff('state')).body.intake.settings;
+ const receipt=(await f.client()('intake',inquiry(settings.token))).body;let p=(await staff('state')).body.records.find(p=>p.reference===receipt.reference);
+ time+=3*3600000;await f.tick();await f.tick();p=(await staff('records/'+p.id)).body;assert.equal(p.escalations.length,1);assert.equal(p.escalations[0].assignedTo,'admin');assert.equal(p.escalations[0].target,'Urgency review');
+ p=(await staff('prospects/'+p.id+'/priority',{version:p.version,priority:'High',responseHours:12,note:'Manual staff evaluation of the actual inquiry.'})).body;
+ time+=10*3600000;await f.tick();await f.tick();p=(await staff('records/'+p.id)).body;assert.equal(p.escalations.length,2);assert.equal(p.escalations[1].target,'Human response');
+});
+
+test('enabled shared-mode acknowledgment uses the injected email adapter once; uncertain sends are not retried',async t=>{
+ const values={CUSTOMER_ADMIN_PASSWORD:'test-password-long-enough',CUSTOMER_RESEND_API_KEY:'test-only-placeholder',CUSTOMER_NOTIFICATION_FROM:'sender@example.invalid',CUSTOMER_PUBLIC_ORIGIN:'https://example.invalid'};const previous=Object.fromEntries(Object.keys(values).map(k=>[k,process.env[k]]));Object.assign(process.env,values);t.after(()=>{for(const[k,v]of Object.entries(previous))if(v===undefined)delete process.env[k];else process.env[k]=v;});
+ let attempts=0;const f=await fixture(t,{demo:false,notificationOptions:{autoStart:false,transports:{email:async()=>{attempts++;if(attempts===2)throw Error('Uncertain test network outcome');return {id:'test-provider-receipt'};}}},intakeOptions:{autoStart:false}}),admin=await f.as('admin',values.CUSTOMER_ADMIN_PASSWORD);
+ const org=(await admin('organizations',{name:'Internal inquiry team',segment:'Other'})).body,c=(await admin('state')).body.intake.settings;
+ assert.equal((await admin('intake-settings',{...c,orgId:org.id,siteId:'',enabled:true,ackEmailEnabled:true})).status,200);
+ const anon=f.client(),payload=inquiry(c.token),receipt=await anon('intake',payload);assert.equal(receipt.status,200);await f.tick();await new Promise(r=>setTimeout(r,0));
+ let jobs=(await admin('state')).body.intake.acknowledgments;assert(jobs.some(j=>j.status==='Sent'&&j.provider_id==='test-provider-receipt'));assert(jobs.some(j=>j.channel==='SMS'&&j.status==='Not configured'));
+ await anon('intake',payload);await f.tick();assert.equal(attempts,1);
+ await anon('intake',inquiry(c.token));await f.tick();await new Promise(r=>setTimeout(r,0));await f.tick();assert.equal(attempts,2);jobs=(await admin('state')).body.intake.acknowledgments;assert(jobs.some(j=>j.status==='Uncertain'));
+});

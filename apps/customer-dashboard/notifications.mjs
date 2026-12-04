@@ -49,7 +49,7 @@ export function createNotificationService({db,demo,secure,users,records,config=n
     if(transports.email)return transports.email({to,subject,text,key});
     const r=await fetch('https://api.resend.com/emails',{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+config.emailKey,'Content-Type':'application/json','Idempotency-Key':key},body:JSON.stringify({from:config.from,to:[to],subject,text})});
     if(!r.ok)throw Object.assign(Error('Email provider rejected the request.'),{statusCode:r.status});
-    const receipt=await r.json();if(!receipt.id)throw Error('Email acceptance could not be confirmed.');
+    const receipt=await r.json();if(!receipt.id)throw Error('Email acceptance could not be confirmed.');return receipt;
   }
   async function mutate(path,b,user){
     const p=load(user.id);
@@ -137,5 +137,5 @@ export function createNotificationService({db,demo,secure,users,records,config=n
   // One scheduler per app process. Durable unique daily keys prevent duplicate digests after restart.
   function start(){stopped=false;void tick().catch(()=>{});timer=setInterval(()=>void tick().catch(()=>{}),60000);timer.unref();}
   function stop(){stopped=true;clearInterval(timer);}
-  return {view,mutate,tick,start,stop};
+  return {view,mutate,tick,start,stop,sendAcknowledgment:async args=>{if(demo)fail('Demo acknowledgments never send externally.');return sendEmail(args);}};
 }

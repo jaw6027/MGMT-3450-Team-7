@@ -150,6 +150,7 @@ export function createApp({dataDir=process.env.DATA_DIR||resolve(root,'data'), d
             if(body.dmVerified && (!safeUrl(body.dm)||!safeUrl(body.dmSource)||!body.dmVerifiedAt)) fail('Verified messaging requires its destination, source and verification date.');
             s.brand={...s.brand,...body};
           } else {
+            if(body.customerIntakeUrl){let u;try{u=new URL(body.customerIntakeUrl);}catch{fail('Use a valid customer intake URL.');}if(!safeUrl(body.customerIntakeUrl)||u.pathname!=='/inquire'||!u.searchParams.get('form'))fail('Copy the complete customer intake URL, including its form parameter.');}
             if(body.zone) validateDates({zone:body.zone});
             if(body.accounts) body.accounts=Object.fromEntries(platforms.map(p=>[p,{...s.settings.accounts[p],...body.accounts[p]}]));
             if(body.requirements) body.requirements=Object.fromEntries(platforms.map(p=>[p,{...s.settings.requirements[p],...body.requirements[p]}]));
